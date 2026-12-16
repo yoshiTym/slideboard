@@ -8,7 +8,6 @@
 <meta name="apple-mobile-web-app-title" content="スライドボード">
 <title>スライドボード</title>
 
-<!-- iPadホーム画面用アイコン & ファビコン設定（同じフォルダに icon.png を配置） -->
 <link rel="apple-touch-icon" href="./icon.png">
 <link rel="icon" type="image/png" href="./icon.png">
 
@@ -891,6 +890,7 @@
     };
   }
 
+  // ★画像のトリミング（<a:srcRect>）も読み取って切り出し処理へ渡す
   async function resolveBlipImage(blipFillNode, relMap, zip) {
     const blip = blipFillNode.getElementsByTagName("a:blip")[0];
     if (!blip) return null;
@@ -903,6 +903,16 @@
 
     const mediaPath = embedId ? relMap[embedId] : null;
     if (!mediaPath || !zip.file(mediaPath)) return null;
+
+    // トリミング指定 (<a:srcRect l="..." t="..." r="..." b="..."/>) 100000 = 100%
+    let crop = { l: 0, t: 0, r: 0, b: 0 };
+    const srcRect = blipFillNode.getElementsByTagName("a:srcRect")[0];
+    if (srcRect) {
+      if (srcRect.getAttribute("l")) crop.l = parseInt(srcRect.getAttribute("l")) / 100000;
+      if (srcRect.getAttribute("t")) crop.t = parseInt(srcRect.getAttribute("t")) / 100000;
+      if (srcRect.getAttribute("r")) crop.r = parseInt(srcRect.getAttribute("r")) / 100000;
+      if (srcRect.getAttribute("b")) crop.b = parseInt(srcRect.getAttribute("b")) / 100000;
+    }
 
     const transparentColors = [];
     const clrChanges = Array.from(blip.getElementsByTagName("a:clrChange"));
@@ -922,23 +932,33 @@
     }
 
     const blob = await zip.file(mediaPath).async("blob");
-    return await processImageTransparency(blob, transparentColors);
+    return await processImageTransparencyAndCrop(blob, transparentColors, crop);
   }
 
-  function processImageTransparency(blob, explicitHexColors) {
+  // ★トリミング（srcRect）の適用 ＋ 透明化処理
+  function processImageTransparencyAndCrop(blob, explicitHexColors, crop) {
     return new Promise((resolve) => {
       const url = URL.createObjectURL(blob);
       const img = new Image();
       img.onload = () => {
-        const w = img.naturalWidth;
-        const h = img.naturalHeight;
-        const offCanvas = document.createElement('canvas');
-        offCanvas.width = w;
-        offCanvas.height = h;
-        const offCtx = offCanvas.getContext('2d');
-        offCtx.drawImage(img, 0, 0);
+        const natW = img.naturalWidth;
+        const natH = img.naturalHeight;
 
-        const baseImgData = offCtx.getImageData(0, 0, w, h);
+        // トリミング範囲のピクセル計算
+        const sx = Math.max(0, Math.round(natW * crop.l));
+        const sy = Math.max(0, Math.round(natH * crop.t));
+        const sw = Math.max(1, Math.round(natW * (1 - crop.l - crop.r)));
+        const sh = Math.max(1, Math.round(natH * (1 - crop.t - crop.b)));
+
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = sw;
+        offCanvas.height = sh;
+        const offCtx = offCanvas.getContext('2d');
+
+        // トリミングされた領域だけを切り出して描画
+        offCtx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+
+        const baseImgData = offCtx.getImageData(0, 0, sw, sh);
         const d = baseImgData.data;
 
         if (explicitHexColors.length > 0) {
@@ -964,7 +984,7 @@
         const rawUrl = offCanvas.toDataURL("image/png");
 
         const floodData = new Uint8ClampedArray(d);
-        const visited = new Uint8Array(w * h);
+        const visited = new Uint8Array(sw * sh);
         const stack = [];
 
         const isNearWhite = (idx) => {
@@ -973,15 +993,15 @@
           return floodData[p] >= 242 && floodData[p + 1] >= 242 && floodData[p + 2] >= 242;
         };
 
-        for (let x = 0; x < w; x++) {
+        for (let x = 0; x < sw; x++) {
           if (isNearWhite(x)) { stack.push(x); visited[x] = 1; }
-          const bottom = (h - 1) * w + x;
+          const bottom = (sh - 1) * sw + x;
           if (isNearWhite(bottom)) { stack.push(bottom); visited[bottom] = 1; }
         }
-        for (let y = 0; y < h; y++) {
-          const left = y * w;
+        for (let y = 0; y < sh; y++) {
+          const left = y * sw;
           if (isNearWhite(left)) { stack.push(left); visited[left] = 1; }
-          const right = y * w + (w - 1);
+          const right = y * sw + (sw - 1);
           if (isNearWhite(right)) { stack.push(right); visited[right] = 1; }
         }
 
@@ -989,28 +1009,28 @@
           const curr = stack.pop();
           floodData[curr * 4 + 3] = 0;
 
-          const cx = curr % w;
-          const cy = (curr - cx) / w;
+          const cx = curr % sw;
+          const cy = (curr - cx) / sw;
 
           if (cx > 0) {
             const n = curr - 1;
             if (!visited[n] && isNearWhite(n)) { visited[n] = 1; stack.push(n); }
           }
-          if (cx < w - 1) {
+          if (cx < sw - 1) {
             const n = curr + 1;
             if (!visited[n] && isNearWhite(n)) { visited[n] = 1; stack.push(n); }
           }
           if (cy > 0) {
-            const n = curr - w;
+            const n = curr - sw;
             if (!visited[n] && isNearWhite(n)) { visited[n] = 1; stack.push(n); }
           }
-          if (cy < h - 1) {
-            const n = curr + w;
+          if (cy < sh - 1) {
+            const n = curr + sw;
             if (!visited[n] && isNearWhite(n)) { visited[n] = 1; stack.push(n); }
           }
         }
 
-        const outImgData = new ImageData(floodData, w, h);
+        const outImgData = new ImageData(floodData, sw, sh);
         offCtx.putImageData(outImgData, 0, 0);
         const whiteRemovedUrl = offCanvas.toDataURL("image/png");
 
@@ -1151,7 +1171,8 @@
       img.src = autoRemoveWhiteBg ? obj.imgData.whiteRemovedUrl : obj.imgData.rawUrl;
       img.style.width = '100%';
       img.style.height = '100%';
-      img.style.objectFit = 'fill';
+      // ★縦横比の歪みを防ぐため contain を使用
+      img.style.objectFit = 'contain';
       img.style.pointerEvents = 'none';
       if (obj.opacity !== undefined && obj.opacity < 1) {
         img.style.opacity = obj.opacity;
@@ -1162,7 +1183,9 @@
       if (obj.bgImgData) {
         const bgUrl = autoRemoveWhiteBg ? obj.bgImgData.whiteRemovedUrl : obj.bgImgData.rawUrl;
         el.style.backgroundImage = `url("${bgUrl}")`;
-        el.style.backgroundSize = '100% 100%';
+        el.style.backgroundSize = 'contain';
+        el.style.backgroundPosition = 'center';
+        el.style.backgroundRepeat = 'no-repeat';
       }
       if (obj.border && obj.border !== "none") {
         el.style.border = obj.border;
