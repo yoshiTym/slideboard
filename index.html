@@ -160,13 +160,13 @@
   }
   #draw-layer.pen-active { pointer-events: auto; }
 
-  /* 追加テキスト（背景完全透明・編集/選択時のみ薄いガイド枠） */
+  /* 追加テキスト（背景あり・なし個別切替対応） */
   .added-text {
     position: absolute; z-index: 90;
     background: transparent;
-    padding: 4px 8px;
+    padding: 6px 12px;
     border: 1.5px dashed transparent;
-    border-radius: 4px;
+    border-radius: 8px;
     min-width: 40px;
     min-height: 1.2em;
     font-weight: bold;
@@ -176,20 +176,29 @@
     outline: none;
     white-space: pre-wrap;
   }
+  /* 背景あり設定時 */
+  .added-text.has-bg {
+    background: rgba(255, 255, 255, 0.94);
+    border: 1.5px solid rgba(0, 0, 0, 0.25);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+  }
   .added-text:focus, .added-text.selected-text {
-    border-color: rgba(10, 132, 255, 0.7);
-    background: rgba(255, 255, 255, 0.12);
+    border: 2px dashed #0a84ff;
+  }
+  .added-text:not(.has-bg):focus, .added-text:not(.has-bg).selected-text {
+    background: rgba(255, 255, 255, 0.14);
   }
 </style>
 </head>
 <body>
 
-  <!-- 1. 初期画面（複数ファイル選択にも対応） -->
+  <!-- 1. 初期画面 -->
   <div id="drop-zone">
     <div style="font-size: 48px; margin-bottom: 10px;">📑</div>
     <h2 style="margin: 0;">PowerPoint (.pptx) ファイルを読み込む</h2>
-    <p style="color:#aeaeb2; font-size:14px; max-width: 440px; line-height: 1.5;">
-      複数ファイルをまとめて選択したり、あとから別のファイルを追加したりできます。
+    <p style="color:#aeaeb2; font-size:14px; max-width: 460px; line-height: 1.5;">
+      アニメーションやリンクが設定されたファイルもそのまま読み込んで操作できます。<br>
+      複数ファイルの追加・切り替えにも対応しています。
     </p>
     <label class="option-box">
       <input type="checkbox" id="auto-remove-white" checked style="width:18px; height:18px;">
@@ -221,14 +230,15 @@
         <button class="size-chip" data-size="18" data-alpha="0.35" onclick="setPenSize(this)">マーカー</button>
       </div>
 
-      <!-- テキスト設定オプション -->
+      <!-- テキスト設定オプション（サイズ・色・背景あり/なし個別切替） -->
       <div class="sub-controls" id="text-controls">
-        <span style="font-size:12px; color:#aaa;">サイズ:</span>
         <button class="size-chip" data-fontsize="52" onclick="setTextFontSize(this)">小</button>
         <button class="size-chip active" data-fontsize="72" onclick="setTextFontSize(this)">中</button>
         <button class="size-chip" data-fontsize="96" onclick="setTextFontSize(this)">大</button>
         <button class="size-chip" data-fontsize="128" onclick="setTextFontSize(this)">特大</button>
-        <span style="width:4px;"></span>
+        <span style="width:2px;"></span>
+        <button class="size-chip" id="btn-text-bg-toggle" onclick="toggleTextBg()">背景: 透明</button>
+        <span style="width:2px;"></span>
         <div class="color-dot active" style="background:#1c1c1e; border:1px solid #666;" data-tcolor="#1c1c1e" onclick="setTextColor(this)"></div>
         <div class="color-dot" style="background:#ff3b30;" data-tcolor="#ff3b30" onclick="setTextColor(this)"></div>
         <div class="color-dot" style="background:#007aff;" data-tcolor="#007aff" onclick="setTextColor(this)"></div>
@@ -273,6 +283,7 @@
 
   let currentTextFontSize = 72;
   let currentTextColor = '#1c1c1e';
+  let currentTextHasBg = false;
   let selectedTextObj = null;
   let selectedTextEl = null;
 
@@ -338,7 +349,7 @@
   }
 
   function setTextFontSize(el) {
-    document.querySelectorAll('#text-controls .size-chip').forEach(c => c.classList.remove('active'));
+    document.querySelectorAll('#text-controls .size-chip[data-fontsize]').forEach(c => c.classList.remove('active'));
     el.classList.add('active');
     currentTextFontSize = parseInt(el.getAttribute('data-fontsize'));
 
@@ -346,6 +357,29 @@
       selectedTextObj.fontSize = currentTextFontSize;
       selectedTextEl.style.fontSize = currentTextFontSize + 'px';
       renderSidebar();
+    }
+  }
+
+  // ★テキスト背景あり・なしの個別切り替え
+  function toggleTextBg() {
+    currentTextHasBg = !currentTextHasBg;
+    updateTextBgButtonUI(currentTextHasBg);
+
+    if (selectedTextObj && selectedTextEl) {
+      selectedTextObj.hasBg = currentTextHasBg;
+      selectedTextEl.classList.toggle('has-bg', currentTextHasBg);
+      renderSidebar();
+    }
+  }
+
+  function updateTextBgButtonUI(hasBg) {
+    const btn = document.getElementById('btn-text-bg-toggle');
+    if (hasBg) {
+      btn.textContent = '背景: 白あり';
+      btn.classList.add('active');
+    } else {
+      btn.textContent = '背景: 透明';
+      btn.classList.remove('active');
     }
   }
 
@@ -361,13 +395,14 @@
     }
   }
 
-  function syncTextControlsUI(fontSize, color) {
-    document.querySelectorAll('#text-controls .size-chip').forEach(c => {
+  function syncTextControlsUI(fontSize, color, hasBg) {
+    document.querySelectorAll('#text-controls .size-chip[data-fontsize]').forEach(c => {
       c.classList.toggle('active', parseInt(c.getAttribute('data-fontsize')) === fontSize);
     });
     document.querySelectorAll('#text-controls .color-dot').forEach(d => {
       d.classList.toggle('active', d.getAttribute('data-tcolor') === color);
     });
+    updateTextBgButtonUI(!!hasBg);
   }
 
   document.getElementById('file-input').addEventListener('change', async (e) => {
@@ -382,9 +417,16 @@
     }
 
     for (const file of files) {
-      const docObj = await parsePptxToDoc(file);
-      loadedDocs.push(docObj);
+      try {
+        const docObj = await parsePptxToDoc(file);
+        loadedDocs.push(docObj);
+      } catch (err) {
+        console.error("PPTX読み込みエラー:", err);
+        alert(`「${file.name}」の読み込み中にエラーが発生しました。\n詳細: ${err.message}`);
+      }
     }
+
+    if (loadedDocs.length === 0) return;
 
     document.getElementById('drop-zone').style.display = 'none';
     document.getElementById('workspace').style.display = 'flex';
@@ -475,6 +517,19 @@
     });
   }
 
+  // XMLタグ名（プレフィックスあり・なし両対応）のヘルパー関数
+  function getTags(parent, localName) {
+    if (!parent) return [];
+    const byNs = parent.getElementsByTagNameNS("*", localName);
+    if (byNs && byNs.length > 0) return Array.from(byNs);
+    return Array.from(parent.getElementsByTagName("*")).filter(el => el.localName === localName);
+  }
+  function getFirstTag(parent, localName) {
+    const list = getTags(parent, localName);
+    return list.length > 0 ? list[0] : null;
+  }
+
+  // ★アニメーション・ハイパーリンク設定済みファイルにも対応したPPTXパーサー
   async function parsePptxToDoc(file) {
     const zip = await JSZip.loadAsync(file);
     const parser = new DOMParser();
@@ -483,12 +538,12 @@
     if (zip.file("ppt/theme/theme1.xml")) {
       const themeStr = await zip.file("ppt/theme/theme1.xml").async("string");
       const themeDoc = parser.parseFromString(themeStr, "application/xml");
-      const clrScheme = themeDoc.getElementsByTagName("a:clrScheme")[0];
+      const clrScheme = getFirstTag(themeDoc, "clrScheme");
       if (clrScheme) {
         for (const child of Array.from(clrScheme.children)) {
           const name = child.localName;
-          const srgb = child.getElementsByTagName("a:srgbClr")[0];
-          const sysClr = child.getElementsByTagName("a:sysClr")[0];
+          const srgb = getFirstTag(child, "srgbClr");
+          const sysClr = getFirstTag(child, "sysClr");
           if (srgb) THEME_COLORS[name] = "#" + srgb.getAttribute("val");
           else if (sysClr && sysClr.getAttribute("lastClr")) THEME_COLORS[name] = "#" + sysClr.getAttribute("lastClr");
         }
@@ -501,12 +556,15 @@
 
     let docWidthPx = 960;
     let docHeightPx = 540;
-    const presXmlStr = await zip.file("ppt/presentation.xml").async("string");
-    const presDoc = parser.parseFromString(presXmlStr, "application/xml");
-    const sldSz = presDoc.getElementsByTagName("p:sldSz")[0];
-    if (sldSz) {
-      docWidthPx = Math.round(parseInt(sldSz.getAttribute("cx")) / EMU_PER_PX);
-      docHeightPx = Math.round(parseInt(sldSz.getAttribute("cy")) / EMU_PER_PX);
+    const presFile = zip.file("ppt/presentation.xml");
+    if (presFile) {
+      const presXmlStr = await presFile.async("string");
+      const presDoc = parser.parseFromString(presXmlStr, "application/xml");
+      const sldSz = getFirstTag(presDoc, "sldSz");
+      if (sldSz) {
+        docWidthPx = Math.round(parseInt(sldSz.getAttribute("cx")) / EMU_PER_PX);
+        docHeightPx = Math.round(parseInt(sldSz.getAttribute("cy")) / EMU_PER_PX);
+      }
     }
 
     const slideFiles = Object.keys(zip.files)
@@ -521,32 +579,42 @@
       const xmlStr = await zip.file(slidePath).async("string");
       const doc = parser.parseFromString(xmlStr, "application/xml");
 
+      // リレーション(.rels)の解析：外部ハイパーリンク(TargetMode="External")は除外して安全にマッピング
       const relsPath = `ppt/slides/_rels/slide${slideNum}.xml.rels`;
       const relMap = {};
       if (zip.file(relsPath)) {
         const relsStr = await zip.file(relsPath).async("string");
         const relsDoc = parser.parseFromString(relsStr, "application/xml");
-        Array.from(relsDoc.getElementsByTagName("Relationship")).forEach(rel => {
-          let target = rel.getAttribute("Target");
+        getTags(relsDoc, "Relationship").forEach(rel => {
+          const targetMode = rel.getAttribute("TargetMode");
+          if (targetMode === "External") return; // 外部リンクは完全に無視
+          let target = rel.getAttribute("Target") || "";
           if (target.startsWith("../")) target = "ppt/" + target.slice(3);
           else if (!target.startsWith("ppt/")) target = "ppt/slides/" + target;
           relMap[rel.getAttribute("Id")] = target;
         });
       }
 
+      // 注: <p:timing>（アニメーション）や <p:transition>（画面切り替え）は一切参照せず無視する
+
       let slideBg = "#ffffff";
-      const bgNode = doc.getElementsByTagName("p:bg")[0];
+      const bgNode = getFirstTag(doc, "bg");
       if (bgNode) {
         const extractedBg = extractColor(bgNode);
         if (extractedBg) slideBg = extractedBg;
       }
 
       const objects = [];
-      const spTree = doc.getElementsByTagName("p:spTree")[0];
+      const spTree = getFirstTag(doc, "spTree");
       if (spTree) {
         for (const node of Array.from(spTree.children)) {
-          const parsed = await parseTreeNode(node, relMap, zip, 1.0, slideBg);
-          if (parsed) objects.push(parsed);
+          try {
+            const parsed = await parseTreeNode(node, relMap, zip, 1.0, slideBg);
+            if (parsed) objects.push(parsed);
+          } catch (nodeErr) {
+            // 特殊なメディアやアニメーション補助要素があってもスキップして続行
+            console.warn("一部要素のスキップ:", node.localName, nodeErr);
+          }
         }
       }
       parsedSlides.push({ bg: slideBg, objects, drawings: null, texts: [] });
@@ -582,26 +650,30 @@
   }
 
   async function parseTreeNode(node, relMap, zip, fontScale, slideBg) {
-    if (node.tagName === "p:sp") {
+    const lname = node.localName;
+    if (lname === "sp") {
       return await extractShape(node, relMap, zip, fontScale, slideBg);
-    } else if (node.tagName === "p:pic") {
+    } else if (lname === "pic") {
       return await extractPicture(node, relMap, zip);
-    } else if (node.tagName === "p:grpSp") {
+    } else if (lname === "grpSp") {
       return await extractGroup(node, relMap, zip, fontScale, slideBg);
+    } else if (lname === "graphicFrame") {
+      // 表（table）やスマートアート内のオブジェクトが含まれる場合の安全なスキップ処理
+      return null;
     }
     return null;
   }
 
   async function extractGroup(grpNode, relMap, zip, parentFontScale, slideBg) {
-    const grpSpPr = grpNode.getElementsByTagName("p:grpSpPr")[0];
+    const grpSpPr = getFirstTag(grpNode, "grpSpPr");
     if (!grpSpPr) return null;
-    const xfrm = grpSpPr.getElementsByTagName("a:xfrm")[0];
+    const xfrm = getFirstTag(grpSpPr, "xfrm");
     if (!xfrm) return null;
 
-    const off = xfrm.getElementsByTagName("a:off")[0];
-    const ext = xfrm.getElementsByTagName("a:ext")[0];
-    const chOff = xfrm.getElementsByTagName("a:chOff")[0];
-    const chExt = xfrm.getElementsByTagName("a:chExt")[0];
+    const off = getFirstTag(xfrm, "off");
+    const ext = getFirstTag(xfrm, "ext");
+    const chOff = getFirstTag(xfrm, "chOff");
+    const chExt = getFirstTag(xfrm, "chExt");
     if (!off || !ext || !chOff || !chExt) return null;
 
     const gx = parseInt(off.getAttribute("x"));
@@ -618,12 +690,12 @@
     const scaleY = gh / ch;
     const childFontScale = parentFontScale * Math.min(scaleX, scaleY);
 
-    const grpLocks = grpNode.getElementsByTagName("a:grpSpLocks")[0];
+    const grpLocks = getFirstTag(grpNode, "grpSpLocks");
     const isLocked = grpLocks && (grpLocks.getAttribute("noMove") === "1" || grpLocks.getAttribute("noSelect") === "1");
 
     const children = [];
     for (const childNode of Array.from(grpNode.children)) {
-      if (childNode.tagName === "p:nvGrpSpPr" || childNode.tagName === "p:grpSpPr") continue;
+      if (childNode.localName === "nvGrpSpPr" || childNode.localName === "grpSpPr") continue;
       const childObj = await parseTreeNode(childNode, relMap, zip, childFontScale, slideBg);
       if (childObj) {
         childObj.x = Math.round(((childObj.rawX - cx) * scaleX) / EMU_PER_PX);
@@ -647,12 +719,12 @@
   }
 
   async function extractShape(node, relMap, zip, fontScale = 1.0, slideBg = "#ffffff") {
-    const spPr = node.getElementsByTagName("p:spPr")[0];
+    const spPr = getFirstTag(node, "spPr");
     if (!spPr) return null;
-    const xfrm = spPr.getElementsByTagName("a:xfrm")[0];
+    const xfrm = getFirstTag(spPr, "xfrm");
     if (!xfrm) return null;
-    const off = xfrm.getElementsByTagName("a:off")[0];
-    const ext = xfrm.getElementsByTagName("a:ext")[0];
+    const off = getFirstTag(xfrm, "off");
+    const ext = getFirstTag(xfrm, "ext");
     if (!off || !ext) return null;
 
     const rawX = parseInt(off.getAttribute("x"));
@@ -666,18 +738,17 @@
     const rotAttr = xfrm.getAttribute("rot");
     const rotation = rotAttr ? Math.round(parseInt(rotAttr) / 60000) : 0;
 
-    const nvSpPr = node.getElementsByTagName("p:nvSpPr")[0];
-    const cNvSpPr = nvSpPr ? nvSpPr.getElementsByTagName("p:cNvSpPr")[0] : null;
+    const cNvSpPr = getFirstTag(node, "cNvSpPr");
     const isTextBox = cNvSpPr && cNvSpPr.getAttribute("txBox") === "1";
 
-    const locks = node.getElementsByTagName("a:spLocks")[0];
+    const locks = getFirstTag(node, "spLocks");
     const isLocked = locks && (locks.getAttribute("noMove") === "1" || locks.getAttribute("noSelect") === "1");
 
-    const prstGeom = spPr.getElementsByTagName("a:prstGeom")[0];
+    const prstGeom = getFirstTag(spPr, "prstGeom");
     const shapeType = prstGeom ? prstGeom.getAttribute("prst") : "rect";
     const adjValues = {};
     if (prstGeom) {
-      Array.from(prstGeom.getElementsByTagName("a:gd")).forEach(gd => {
+      getTags(prstGeom, "gd").forEach(gd => {
         const name = gd.getAttribute("name");
         const fmla = gd.getAttribute("fmla") || "";
         const match = fmla.match(/val\s+(\d+)/);
@@ -685,16 +756,16 @@
       });
     }
 
-    const txBody = node.getElementsByTagName("p:txBody")[0];
+    const txBody = getFirstTag(node, "txBody");
     const hasText = txBody && txBody.textContent.trim().length > 0;
 
     let bg = "transparent";
     let bgImgData = null;
     const spPrChildren = Array.from(spPr.children);
-    const hasNoFill = spPrChildren.some(c => c.tagName === "a:noFill");
-    const solidFill = spPrChildren.find(c => c.tagName === "a:solidFill");
-    const gradFill = spPrChildren.find(c => c.tagName === "a:gradFill");
-    const blipFill = spPrChildren.find(c => c.tagName === "a:blipFill");
+    const hasNoFill = spPrChildren.some(c => c.localName === "noFill");
+    const solidFill = spPrChildren.find(c => c.localName === "solidFill");
+    const gradFill = spPrChildren.find(c => c.localName === "gradFill");
+    const blipFill = spPrChildren.find(c => c.localName === "blipFill");
     const useBgFill = node.getAttribute("useBgFill") === "1";
 
     if (hasNoFill) {
@@ -704,14 +775,14 @@
     } else if (solidFill) {
       bg = extractColor(solidFill) || "transparent";
     } else if (gradFill) {
-      const firstGs = gradFill.getElementsByTagName("a:gs")[0];
+      const firstGs = getFirstTag(gradFill, "gs");
       if (firstGs) bg = extractColor(firstGs) || "transparent";
     } else if (blipFill) {
       bgImgData = await resolveBlipImage(blipFill, relMap, zip);
     } else if (!isTextBox && !hasText) {
-      const styleNode = node.getElementsByTagName("p:style")[0];
+      const styleNode = getFirstTag(node, "style");
       if (styleNode) {
-        const fillRef = styleNode.getElementsByTagName("a:fillRef")[0];
+        const fillRef = getFirstTag(styleNode, "fillRef");
         if (fillRef && fillRef.getAttribute("idx") !== "0") {
           const refColor = extractColor(fillRef);
           if (refColor) bg = refColor;
@@ -720,9 +791,9 @@
     }
 
     let border = "none";
-    const ln = spPr.getElementsByTagName("a:ln")[0];
-    if (ln && !ln.getElementsByTagName("a:noFill")[0]) {
-      const lnFill = ln.getElementsByTagName("a:solidFill")[0];
+    const ln = getFirstTag(spPr, "ln");
+    if (ln && !getFirstTag(ln, "noFill")) {
+      const lnFill = getFirstTag(ln, "solidFill");
       const lnColor = lnFill ? extractColor(lnFill) : null;
       const wAttr = ln.getAttribute("w");
       const lnWidth = wAttr ? Math.max(1, Math.round(parseInt(wAttr) / EMU_PER_PX)) : 1;
@@ -733,7 +804,7 @@
 
     let vAlign = "center";
     let padTop = 5, padBottom = 5, padLeft = 8, padRight = 8;
-    const bodyPr = node.getElementsByTagName("a:bodyPr")[0];
+    const bodyPr = getFirstTag(node, "bodyPr");
     if (bodyPr) {
       const anchor = bodyPr.getAttribute("anchor");
       if (anchor === "t") vAlign = "flex-start";
@@ -749,14 +820,14 @@
     let listDefaultSz = null;
     let listDefaultColor = null;
     if (txBody) {
-      const lstStyle = txBody.getElementsByTagName("a:lstStyle")[0];
+      const lstStyle = getFirstTag(txBody, "lstStyle");
       if (lstStyle) {
-        const lvl1 = lstStyle.getElementsByTagName("a:lvl1pPr")[0];
+        const lvl1 = getFirstTag(lstStyle, "lvl1pPr");
         if (lvl1) {
-          const defR = lvl1.getElementsByTagName("a:defRPr")[0];
+          const defR = getFirstTag(lvl1, "defRPr");
           if (defR) {
             if (defR.getAttribute("sz")) listDefaultSz = parseInt(defR.getAttribute("sz"));
-            const f = defR.getElementsByTagName("a:solidFill")[0];
+            const f = getFirstTag(defR, "solidFill");
             if (f) listDefaultColor = extractColor(f);
           }
         }
@@ -764,9 +835,9 @@
     }
 
     let styleFontColor = "#000000";
-    const styleNode = node.getElementsByTagName("p:style")[0];
+    const styleNode = getFirstTag(node, "style");
     if (styleNode) {
-      const fontRef = styleNode.getElementsByTagName("a:fontRef")[0];
+      const fontRef = getFirstTag(styleNode, "fontRef");
       if (fontRef) {
         const c = extractColor(fontRef);
         if (c) styleFontColor = c;
@@ -775,8 +846,8 @@
 
     const paragraphs = [];
     if (txBody) {
-      Array.from(txBody.getElementsByTagName("a:p")).forEach(pNode => {
-        const pPr = pNode.getElementsByTagName("a:pPr")[0];
+      getTags(txBody, "p").forEach(pNode => {
+        const pPr = getFirstTag(pNode, "pPr");
         let align = "center";
         let paraDefaultSz = listDefaultSz;
         let paraDefaultColor = listDefaultColor || styleFontColor;
@@ -787,10 +858,10 @@
           else if (algn === "r") align = "right";
           else if (algn === "ctr") align = "center";
 
-          const pDefR = pPr.getElementsByTagName("a:defRPr")[0];
+          const pDefR = getFirstTag(pPr, "defRPr");
           if (pDefR) {
             if (pDefR.getAttribute("sz")) paraDefaultSz = parseInt(pDefR.getAttribute("sz"));
-            const pf = pDefR.getElementsByTagName("a:solidFill")[0];
+            const pf = getFirstTag(pDefR, "solidFill");
             if (pf) {
               const extracted = extractColor(pf);
               if (extracted) paraDefaultColor = extracted;
@@ -799,10 +870,10 @@
         }
 
         const runs = [];
-        Array.from(pNode.getElementsByTagName("a:r")).forEach(rNode => {
-          const tNode = rNode.getElementsByTagName("a:t")[0];
+        getTags(pNode, "r").forEach(rNode => {
+          const tNode = getFirstTag(rNode, "t");
           if (!tNode) return;
-          const rPr = rNode.getElementsByTagName("a:rPr")[0];
+          const rPr = getFirstTag(rNode, "rPr");
 
           let szHundredthsPt = paraDefaultSz || 1800;
           let color = paraDefaultColor;
@@ -811,7 +882,8 @@
           if (rPr) {
             if (rPr.getAttribute("sz")) szHundredthsPt = parseInt(rPr.getAttribute("sz"));
             if (rPr.getAttribute("b") === "1") bold = true;
-            const rFill = rPr.getElementsByTagName("a:solidFill")[0];
+            // 注: rPr内の <a:hlinkClick> は無視して純粋なテキスト装飾のみ抽出する
+            const rFill = Array.from(rPr.children).find(c => c.localName === "solidFill");
             if (rFill) {
               const extracted = extractColor(rFill);
               if (extracted) color = extracted;
@@ -847,11 +919,12 @@
   }
 
   async function extractPicture(node, relMap, zip) {
-    const spPr = node.getElementsByTagName("p:spPr")[0];
-    const xfrm = spPr ? spPr.getElementsByTagName("a:xfrm")[0] : null;
+    const spPr = getFirstTag(node, "spPr");
+    const xfrm = spPr ? getFirstTag(spPr, "xfrm") : null;
     if (!xfrm) return null;
-    const off = xfrm.getElementsByTagName("a:off")[0];
-    const ext = xfrm.getElementsByTagName("a:ext")[0];
+    const off = getFirstTag(xfrm, "off");
+    const ext = getFirstTag(xfrm, "ext");
+    if (!off || !ext) return null;
 
     const rawX = parseInt(off.getAttribute("x"));
     const rawY = parseInt(off.getAttribute("y"));
@@ -861,16 +934,17 @@
     const rotAttr = xfrm.getAttribute("rot");
     const rotation = rotAttr ? Math.round(parseInt(rotAttr) / 60000) : 0;
 
-    const locks = node.getElementsByTagName("a:picLocks")[0];
+    const locks = getFirstTag(node, "picLocks");
     const isLocked = locks && (locks.getAttribute("noMove") === "1" || locks.getAttribute("noSelect") === "1");
 
-    const blipFill = node.getElementsByTagName("p:blipFill")[0];
+    const blipFill = getFirstTag(node, "blipFill");
     const imgDataObj = blipFill ? await resolveBlipImage(blipFill, relMap, zip) : null;
+    if (!imgDataObj) return null;
 
     let imgOpacity = 1.0;
-    const blip = blipFill ? blipFill.getElementsByTagName("a:blip")[0] : null;
+    const blip = blipFill ? getFirstTag(blipFill, "blip") : null;
     if (blip) {
-      const alphaModFix = blip.getElementsByTagName("a:alphaModFix")[0];
+      const alphaModFix = getFirstTag(blip, "alphaModFix");
       if (alphaModFix && alphaModFix.getAttribute("amt")) {
         imgOpacity = parseInt(alphaModFix.getAttribute("amt")) / 100000;
       }
@@ -890,23 +964,26 @@
     };
   }
 
-  // ★画像のトリミング（<a:srcRect>）も読み取って切り出し処理へ渡す
   async function resolveBlipImage(blipFillNode, relMap, zip) {
-    const blip = blipFillNode.getElementsByTagName("a:blip")[0];
+    const blip = getFirstTag(blipFillNode, "blip");
     if (!blip) return null;
 
     let embedId = null;
-    const allDescendants = Array.from(blip.getElementsByTagName("*"));
-    const svgBlip = allDescendants.find(el => el.localName === "svgBlip");
+    const svgBlip = getFirstTag(blip, "svgBlip");
     if (svgBlip) embedId = svgBlip.getAttribute("r:embed");
     if (!embedId) embedId = blip.getAttribute("r:embed");
 
     const mediaPath = embedId ? relMap[embedId] : null;
     if (!mediaPath || !zip.file(mediaPath)) return null;
 
-    // トリミング指定 (<a:srcRect l="..." t="..." r="..." b="..."/>) 100000 = 100%
+    // 音声や動画メディアファイルが誤って参照された場合は安全にスキップ
+    const lowerPath = mediaPath.toLowerCase();
+    if (lowerPath.endsWith(".mp4") || lowerPath.endsWith(".mov") || lowerPath.endsWith(".m4a") || lowerPath.endsWith(".mp3") || lowerPath.endsWith(".wav")) {
+      return null;
+    }
+
     let crop = { l: 0, t: 0, r: 0, b: 0 };
-    const srcRect = blipFillNode.getElementsByTagName("a:srcRect")[0];
+    const srcRect = getFirstTag(blipFillNode, "srcRect");
     if (srcRect) {
       if (srcRect.getAttribute("l")) crop.l = parseInt(srcRect.getAttribute("l")) / 100000;
       if (srcRect.getAttribute("t")) crop.t = parseInt(srcRect.getAttribute("t")) / 100000;
@@ -915,16 +992,15 @@
     }
 
     const transparentColors = [];
-    const clrChanges = Array.from(blip.getElementsByTagName("a:clrChange"));
-    for (const cc of clrChanges) {
-      const clrFrom = cc.getElementsByTagName("a:clrFrom")[0];
+    getTags(blip, "clrChange").forEach(cc => {
+      const clrFrom = getFirstTag(cc, "clrFrom");
       if (clrFrom) {
         const hex = extractRawHex(clrFrom);
         if (hex) transparentColors.push(hex);
       }
-    }
+    });
 
-    if (mediaPath.toLowerCase().endsWith(".svg")) {
+    if (lowerPath.endsWith(".svg")) {
       const svgText = await zip.file(mediaPath).async("string");
       const svgBlob = new Blob([svgText], { type: "image/svg+xml" });
       const url = URL.createObjectURL(svgBlob);
@@ -935,7 +1011,6 @@
     return await processImageTransparencyAndCrop(blob, transparentColors, crop);
   }
 
-  // ★トリミング（srcRect）の適用 ＋ 透明化処理
   function processImageTransparencyAndCrop(blob, explicitHexColors, crop) {
     return new Promise((resolve) => {
       const url = URL.createObjectURL(blob);
@@ -944,7 +1019,6 @@
         const natW = img.naturalWidth;
         const natH = img.naturalHeight;
 
-        // トリミング範囲のピクセル計算
         const sx = Math.max(0, Math.round(natW * crop.l));
         const sy = Math.max(0, Math.round(natH * crop.t));
         const sw = Math.max(1, Math.round(natW * (1 - crop.l - crop.r)));
@@ -955,7 +1029,6 @@
         offCanvas.height = sh;
         const offCtx = offCanvas.getContext('2d');
 
-        // トリミングされた領域だけを切り出して描画
         offCtx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
 
         const baseImgData = offCtx.getImageData(0, 0, sw, sh);
@@ -1037,24 +1110,28 @@
         URL.revokeObjectURL(url);
         resolve({ rawUrl, whiteRemovedUrl });
       };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      };
       img.src = url;
     });
   }
 
   function extractRawHex(containerNode) {
-    const srgb = containerNode.getElementsByTagName("a:srgbClr")[0];
+    const srgb = getFirstTag(containerNode, "srgbClr");
     if (srgb) return "#" + srgb.getAttribute("val");
 
-    const scheme = containerNode.getElementsByTagName("a:schemeClr")[0];
+    const scheme = getFirstTag(containerNode, "schemeClr");
     if (scheme) return THEME_COLORS[scheme.getAttribute("val")] || "#ffffff";
 
-    const sysClr = containerNode.getElementsByTagName("a:sysClr")[0];
+    const sysClr = getFirstTag(containerNode, "sysClr");
     if (sysClr && sysClr.getAttribute("lastClr")) return "#" + sysClr.getAttribute("lastClr");
 
-    const prstClr = containerNode.getElementsByTagName("a:prstClr")[0];
+    const prstClr = getFirstTag(containerNode, "prstClr");
     if (prstClr) return PRESET_COLORS[prstClr.getAttribute("val")] || "#ffffff";
 
-    const scrgb = containerNode.getElementsByTagName("a:scrgbClr")[0];
+    const scrgb = getFirstTag(containerNode, "scrgbClr");
     if (scrgb) {
       const r = Math.min(255, Math.round((parseInt(scrgb.getAttribute("r")) / 100000) * 255));
       const g = Math.min(255, Math.round((parseInt(scrgb.getAttribute("g")) / 100000) * 255));
@@ -1065,11 +1142,11 @@
   }
 
   function extractColor(containerNode) {
-    const srgb = containerNode.getElementsByTagName("a:srgbClr")[0];
-    const scheme = containerNode.getElementsByTagName("a:schemeClr")[0];
-    const sysClr = containerNode.getElementsByTagName("a:sysClr")[0];
-    const prstClr = containerNode.getElementsByTagName("a:prstClr")[0];
-    const scrgb = containerNode.getElementsByTagName("a:scrgbClr")[0];
+    const srgb = getFirstTag(containerNode, "srgbClr");
+    const scheme = getFirstTag(containerNode, "schemeClr");
+    const sysClr = getFirstTag(containerNode, "sysClr");
+    const prstClr = getFirstTag(containerNode, "prstClr");
+    const scrgb = getFirstTag(containerNode, "scrgbClr");
     const colorNode = srgb || scheme || sysClr || prstClr || scrgb;
     if (!colorNode) return null;
 
@@ -1077,8 +1154,8 @@
     if (!baseHex) return null;
 
     if (scheme) {
-      const lumMod = scheme.getElementsByTagName("a:lumMod")[0];
-      const lumOff = scheme.getElementsByTagName("a:lumOff")[0];
+      const lumMod = getFirstTag(scheme, "lumMod");
+      const lumOff = getFirstTag(scheme, "lumOff");
       if (lumMod || lumOff) {
         baseHex = adjustBrightness(
           baseHex,
@@ -1089,9 +1166,9 @@
     }
 
     let alphaVal = 1.0;
-    const alphaNode = colorNode.getElementsByTagName("a:alpha")[0];
-    const alphaModNode = colorNode.getElementsByTagName("a:alphaMod")[0];
-    const alphaOffNode = colorNode.getElementsByTagName("a:alphaOff")[0];
+    const alphaNode = getFirstTag(colorNode, "alpha");
+    const alphaModNode = getFirstTag(colorNode, "alphaMod");
+    const alphaOffNode = getFirstTag(colorNode, "alphaOff");
 
     if (alphaNode) alphaVal = parseInt(alphaNode.getAttribute("val")) / 100000;
     if (alphaModNode) alphaVal *= parseInt(alphaModNode.getAttribute("val")) / 100000;
@@ -1171,7 +1248,6 @@
       img.src = autoRemoveWhiteBg ? obj.imgData.whiteRemovedUrl : obj.imgData.rawUrl;
       img.style.width = '100%';
       img.style.height = '100%';
-      // ★縦横比の歪みを防ぐため contain を使用
       img.style.objectFit = 'contain';
       img.style.pointerEvents = 'none';
       if (obj.opacity !== undefined && obj.opacity < 1) {
@@ -1264,6 +1340,7 @@
         inner.appendChild(buildObjectElement(obj, false));
       });
 
+      // サムネイル側にも追加テキスト（背景あり・なし含む）を忠実に反映
       (slide.texts || []).forEach(tObj => {
         const tClone = document.createElement('div');
         tClone.style.position = 'absolute';
@@ -1272,9 +1349,14 @@
         tClone.style.fontSize = tObj.fontSize + 'px';
         tClone.style.color = tObj.color;
         tClone.style.fontWeight = 'bold';
-        tClone.style.padding = '4px 8px';
+        tClone.style.padding = '6px 12px';
+        tClone.style.borderRadius = '8px';
         tClone.style.lineHeight = '1.2';
         tClone.style.whiteSpace = 'pre-wrap';
+        if (tObj.hasBg) {
+          tClone.style.backgroundColor = 'rgba(255, 255, 255, 0.94)';
+          tClone.style.border = '1.5px solid rgba(0, 0, 0, 0.25)';
+        }
         tClone.textContent = tObj.text;
         inner.appendChild(tClone);
       });
@@ -1453,7 +1535,8 @@
 
     currentTextFontSize = tObj.fontSize;
     currentTextColor = tObj.color;
-    syncTextControlsUI(tObj.fontSize, tObj.color);
+    currentTextHasBg = !!tObj.hasBg;
+    syncTextControlsUI(tObj.fontSize, tObj.color, tObj.hasBg);
 
     document.getElementById('pen-controls').classList.remove('visible');
     document.getElementById('text-controls').classList.add('visible');
@@ -1470,7 +1553,7 @@
 
   function createAddedTextElement(tObj) {
     const txt = document.createElement('div');
-    txt.className = 'added-text';
+    txt.className = 'added-text' + (tObj.hasBg ? ' has-bg' : '');
     txt.contentEditable = true;
     txt.style.left = tObj.x + 'px';
     txt.style.top = tObj.y + 'px';
@@ -1497,7 +1580,8 @@
       y: Math.round(pos.y),
       text: 'テキスト',
       fontSize: currentTextFontSize,
-      color: currentTextColor
+      color: currentTextColor,
+      hasBg: currentTextHasBg
     };
     slidesData[currentSlideIdx].texts.push(tObj);
     const txtEl = createAddedTextElement(tObj);
