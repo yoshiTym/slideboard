@@ -176,7 +176,6 @@
     outline: none;
     white-space: pre-wrap;
   }
-  /* 背景あり設定時 */
   .added-text.has-bg {
     background: rgba(255, 255, 255, 0.94);
     border: 1.5px solid rgba(0, 0, 0, 0.25);
@@ -230,7 +229,7 @@
         <button class="size-chip" data-size="18" data-alpha="0.35" onclick="setPenSize(this)">マーカー</button>
       </div>
 
-      <!-- テキスト設定オプション（サイズ・色・背景あり/なし個別切替） -->
+      <!-- テキスト設定オプション -->
       <div class="sub-controls" id="text-controls">
         <button class="size-chip" data-fontsize="52" onclick="setTextFontSize(this)">小</button>
         <button class="size-chip active" data-fontsize="72" onclick="setTextFontSize(this)">中</button>
@@ -360,7 +359,6 @@
     }
   }
 
-  // ★テキスト背景あり・なしの個別切り替え
   function toggleTextBg() {
     currentTextHasBg = !currentTextHasBg;
     updateTextBgButtonUI(currentTextHasBg);
@@ -517,7 +515,6 @@
     });
   }
 
-  // XMLタグ名（プレフィックスあり・なし両対応）のヘルパー関数
   function getTags(parent, localName) {
     if (!parent) return [];
     const byNs = parent.getElementsByTagNameNS("*", localName);
@@ -529,12 +526,81 @@
     return list.length > 0 ? list[0] : null;
   }
 
-  // ★アニメーション・ハイパーリンク設定済みファイルにも対応したPPTXパーサー
+  // リレーション(.rels)のパス解決ヘルパー
+  async function loadRelsMap(zip, relsPath, baseDir) {
+    const relMap = {};
+    if (!zip.file(relsPath)) return relMap;
+    const parser = new DOMParser();
+    const relsStr = await zip.file(relsPath).async("string");
+    const relsDoc = parser.parseFromString(relsStr, "application/xml");
+    getTags(relsDoc, "Relationship").forEach(rel => {
+      if (rel.getAttribute("TargetMode") === "External") return;
+      let target = rel.getAttribute("Target") || "";
+      if (target.startsWith("../")) {
+        target = "ppt/" + target.slice(3);
+      } else if (target.startsWith("/ppt/")) {
+        target = target.slice(1);
+      } else if (!target.startsWith("ppt/")) {
+        target = baseDir + target;
+      }
+      relMap[rel.getAttribute("Id")] = {
+        target,
+        type: rel.getAttribute("Type") || ""
+      };
+    });
+    return relMap;
+  }
+
+  // ★<p:bg> ノードから背景色（単色 / グラデーション / bgRef / 背景画像）を抽出する
+  async function extractBackgroundFromDoc(xmlDoc, relMap, zip) {
+    const bgNode = getFirstTag(xmlDoc, "bg");
+    if (!bgNode) return null;
+
+    // 1. <p:bgPr>（明示的な背景プロパティ）
+    const bgPr = getFirstTag(bgNode, "bgPr");
+    if (bgPr) {
+      const solidFill = Array.from(bgPr.children).find(c => c.localName === "solidFill");
+      if (solidFill) {
+        const c = extractColor(solidFill);
+        if (c && c !== "transparent") return { color: c, imgData: null };
+      }
+      const gradFill = Array.from(bgPr.children).find(c => c.localName === "gradFill");
+      if (gradFill) {
+        const gsList = getTags(gradFill, "gs");
+        if (gsList.length >= 2) {
+          const c1 = extractColor(gsList[0]);
+          const c2 = extractColor(gsList[gsList.length - 1]);
+          if (c1 && c2) return { color: c1, gradient: `linear-gradient(180deg, ${c1}, ${c2})`, imgData: null };
+        } else if (gsList.length === 1) {
+          const c = extractColor(gsList[0]);
+          if (c) return { color: c, imgData: null };
+        }
+      }
+      const blipFill = Array.from(bgPr.children).find(c => c.localName === "blipFill");
+      if (blipFill) {
+        const simpleRelMap = {};
+        Object.keys(relMap).forEach(k => simpleRelMap[k] = relMap[k].target);
+        const imgData = await resolveBlipImage(blipFill, simpleRelMap, zip);
+        if (imgData) return { color: "#ffffff", imgData };
+      }
+    }
+
+    // 2. <p:bgRef>（テーマ背景参照）
+    const bgRef = getFirstTag(bgNode, "bgRef");
+    if (bgRef && bgRef.getAttribute("idx") !== "0") {
+      const c = extractColor(bgRef);
+      if (c && c !== "transparent") return { color: c, imgData: null };
+    }
+
+    return null;
+  }
+
   async function parsePptxToDoc(file) {
     const zip = await JSZip.loadAsync(file);
     const parser = new DOMParser();
     THEME_COLORS = { ...DEFAULT_THEME_COLORS };
 
+    // テーマカラー読み込み
     if (zip.file("ppt/theme/theme1.xml")) {
       const themeStr = await zip.file("ppt/theme/theme1.xml").async("string");
       const themeDoc = parser.parseFromString(themeStr, "application/xml");
@@ -552,6 +618,51 @@
         THEME_COLORS['bg1'] = THEME_COLORS['lt1'];
         THEME_COLORS['bg2'] = THEME_COLORS['lt2'];
       }
+    }
+
+    // スライドマスターのカラーマップ（clrMap）と背景色を取得
+    const masterBgCache = {};
+    const masterFiles = Object.keys(zip.files).filter(name => /^ppt\/slideMasters\/slideMaster\d+\.xml$/.test(name));
+    for (const mPath of masterFiles) {
+      const mStr = await zip.file(mPath).async("string");
+      const mDoc = parser.parseFromString(mStr, "application/xml");
+
+      // clrMap による bg1/bg2/tx1/tx2 のマッピング反映
+      const clrMap = getFirstTag(mDoc, "clrMap");
+      if (clrMap) {
+        ['bg1', 'bg2', 'tx1', 'tx2'].forEach(key => {
+          const mapped = clrMap.getAttribute(key);
+          if (mapped && THEME_COLORS[mapped]) {
+            THEME_COLORS[key] = THEME_COLORS[mapped];
+          }
+        });
+      }
+
+      const mFileName = mPath.split("/").pop();
+      const mRelsPath = `ppt/slideMasters/_rels/${mFileName}.rels`;
+      const mRelMap = await loadRelsMap(zip, mRelsPath, "ppt/slideMasters/");
+      masterBgCache[mPath] = await extractBackgroundFromDoc(mDoc, mRelMap, zip);
+    }
+
+    // スライドレイアウトの背景色を取得（レイアウト自身になければマスターから継承）
+    const layoutBgCache = {};
+    const layoutFiles = Object.keys(zip.files).filter(name => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(name));
+    for (const lPath of layoutFiles) {
+      const lStr = await zip.file(lPath).async("string");
+      const lDoc = parser.parseFromString(lStr, "application/xml");
+      const lFileName = lPath.split("/").pop();
+      const lRelsPath = `ppt/slideLayouts/_rels/${lFileName}.rels`;
+      const lRelMap = await loadRelsMap(zip, lRelsPath, "ppt/slideLayouts/");
+
+      let lBg = await extractBackgroundFromDoc(lDoc, lRelMap, zip);
+      if (!lBg) {
+        // レイアウトが参照しているスライドマスターの背景を継承
+        const masterEntry = Object.values(lRelMap).find(r => r.type.includes("slideMaster"));
+        if (masterEntry && masterBgCache[masterEntry.target]) {
+          lBg = masterBgCache[masterEntry.target];
+        }
+      }
+      layoutBgCache[lPath] = lBg;
     }
 
     let docWidthPx = 960;
@@ -579,30 +690,23 @@
       const xmlStr = await zip.file(slidePath).async("string");
       const doc = parser.parseFromString(xmlStr, "application/xml");
 
-      // リレーション(.rels)の解析：外部ハイパーリンク(TargetMode="External")は除外して安全にマッピング
       const relsPath = `ppt/slides/_rels/slide${slideNum}.xml.rels`;
+      const relObjMap = await loadRelsMap(zip, relsPath, "ppt/slides/");
       const relMap = {};
-      if (zip.file(relsPath)) {
-        const relsStr = await zip.file(relsPath).async("string");
-        const relsDoc = parser.parseFromString(relsStr, "application/xml");
-        getTags(relsDoc, "Relationship").forEach(rel => {
-          const targetMode = rel.getAttribute("TargetMode");
-          if (targetMode === "External") return; // 外部リンクは完全に無視
-          let target = rel.getAttribute("Target") || "";
-          if (target.startsWith("../")) target = "ppt/" + target.slice(3);
-          else if (!target.startsWith("ppt/")) target = "ppt/slides/" + target;
-          relMap[rel.getAttribute("Id")] = target;
-        });
+      Object.keys(relObjMap).forEach(k => relMap[k] = relObjMap[k].target);
+
+      // ★スライド自身の背景 → スライドレイアウトの背景 → スライドマスターの背景 の順で解決
+      let resolvedBg = await extractBackgroundFromDoc(doc, relObjMap, zip);
+      if (!resolvedBg) {
+        const layoutEntry = Object.values(relObjMap).find(r => r.type.includes("slideLayout"));
+        if (layoutEntry && layoutBgCache[layoutEntry.target]) {
+          resolvedBg = layoutBgCache[layoutEntry.target];
+        }
       }
 
-      // 注: <p:timing>（アニメーション）や <p:transition>（画面切り替え）は一切参照せず無視する
-
-      let slideBg = "#ffffff";
-      const bgNode = getFirstTag(doc, "bg");
-      if (bgNode) {
-        const extractedBg = extractColor(bgNode);
-        if (extractedBg) slideBg = extractedBg;
-      }
+      const slideBg = (resolvedBg && resolvedBg.color) ? resolvedBg.color : "#ffffff";
+      const slideBgGradient = (resolvedBg && resolvedBg.gradient) ? resolvedBg.gradient : null;
+      const slideBgImg = (resolvedBg && resolvedBg.imgData) ? resolvedBg.imgData : null;
 
       const objects = [];
       const spTree = getFirstTag(doc, "spTree");
@@ -612,12 +716,18 @@
             const parsed = await parseTreeNode(node, relMap, zip, 1.0, slideBg);
             if (parsed) objects.push(parsed);
           } catch (nodeErr) {
-            // 特殊なメディアやアニメーション補助要素があってもスキップして続行
             console.warn("一部要素のスキップ:", node.localName, nodeErr);
           }
         }
       }
-      parsedSlides.push({ bg: slideBg, objects, drawings: null, texts: [] });
+      parsedSlides.push({
+        bg: slideBg,
+        bgGradient: slideBgGradient,
+        bgImg: slideBgImg,
+        objects,
+        drawings: null,
+        texts: []
+      });
     }
 
     return {
@@ -658,7 +768,6 @@
     } else if (lname === "grpSp") {
       return await extractGroup(node, relMap, zip, fontScale, slideBg);
     } else if (lname === "graphicFrame") {
-      // 表（table）やスマートアート内のオブジェクトが含まれる場合の安全なスキップ処理
       return null;
     }
     return null;
@@ -882,7 +991,6 @@
           if (rPr) {
             if (rPr.getAttribute("sz")) szHundredthsPt = parseInt(rPr.getAttribute("sz"));
             if (rPr.getAttribute("b") === "1") bold = true;
-            // 注: rPr内の <a:hlinkClick> は無視して純粋なテキスト装飾のみ抽出する
             const rFill = Array.from(rPr.children).find(c => c.localName === "solidFill");
             if (rFill) {
               const extracted = extractColor(rFill);
@@ -976,7 +1084,6 @@
     const mediaPath = embedId ? relMap[embedId] : null;
     if (!mediaPath || !zip.file(mediaPath)) return null;
 
-    // 音声や動画メディアファイルが誤って参照された場合は安全にスキップ
     const lowerPath = mediaPath.toLowerCase();
     if (lowerPath.endsWith(".mp4") || lowerPath.endsWith(".mov") || lowerPath.endsWith(".m4a") || lowerPath.endsWith(".mp3") || lowerPath.endsWith(".wav")) {
       return null;
@@ -1298,6 +1405,20 @@
     return el;
   }
 
+  // スライド要素（wrapper または サムネイルinner）へ背景色・グラデーション・背景画像を適用
+  function applySlideBackgroundStyle(targetEl, slide) {
+    targetEl.style.backgroundColor = slide.bg || '#ffffff';
+    targetEl.style.backgroundImage = 'none';
+    if (slide.bgImg) {
+      const bgUrl = autoRemoveWhiteBg ? slide.bgImg.whiteRemovedUrl : slide.bgImg.rawUrl;
+      targetEl.style.backgroundImage = `url("${bgUrl}")`;
+      targetEl.style.backgroundSize = 'cover';
+      targetEl.style.backgroundPosition = 'center';
+    } else if (slide.bgGradient) {
+      targetEl.style.backgroundImage = slide.bgGradient;
+    }
+  }
+
   function renderSidebar() {
     const sidebar = document.getElementById('sidebar');
     sidebar.innerHTML = '';
@@ -1328,7 +1449,7 @@
       previewBox.className = 'thumb-preview';
       previewBox.style.width = thumbW + 'px';
       previewBox.style.height = thumbH + 'px';
-      previewBox.style.backgroundColor = slide.bg;
+      applySlideBackgroundStyle(previewBox, slide);
 
       const inner = document.createElement('div');
       inner.className = 'thumb-inner';
@@ -1340,7 +1461,6 @@
         inner.appendChild(buildObjectElement(obj, false));
       });
 
-      // サムネイル側にも追加テキスト（背景あり・なし含む）を忠実に反映
       (slide.texts || []).forEach(tObj => {
         const tClone = document.createElement('div');
         tClone.style.position = 'absolute';
@@ -1387,7 +1507,7 @@
 
     const slide = slidesData[idx];
     if (!slide) return;
-    wrapper.style.backgroundColor = slide.bg;
+    applySlideBackgroundStyle(wrapper, slide);
 
     if (slide.drawings) {
       const img = new Image();
